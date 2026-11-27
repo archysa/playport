@@ -43,6 +43,7 @@ jobs:
             mkdir -p "$OUT/Platforms/${p}.platform/Developer/usr"
             cp -a "$DEV_DIR/Platforms/${p}.platform/Info.plist" "$OUT/Platforms/${p}.platform/"
             cp -a "$DEV_DIR/Platforms/${p}.platform/Developer/SDKs" "$OUT/Platforms/${p}.platform/Developer/"
+            ls -la "$OUT/Platforms/${p}.platform/Developer/SDKs"
             for sub in Frameworks PrivateFrameworks; do
               if [ -e "$DEV_DIR/Platforms/${p}.platform/Developer/Library/$sub" ]; then
                 cp -a "$DEV_DIR/Platforms/${p}.platform/Developer/Library/$sub" \
@@ -284,12 +285,26 @@ jobs:
           if [ -d /tmp/Xcode.app ]; then
             "$XTOOL" sdk install /tmp/Xcode.app --slim
             rm -rf /tmp/Xcode.app
-            SDK_DIR="$HOME/.swiftpm/swift-sdks/darwin.artifactbundle"
+            SDK_DIR=$(find "$HOME/.swiftpm/swift-sdks/darwin.artifactbundle" -maxdepth 3 -name "Developer" -exec dirname {} \; | head -n1)
           else
             SDK_DIR=$(find /tmp/darwin-sdk -maxdepth 2 -name "Developer" -exec dirname {} \; | head -n1)
           fi
           echo "Using DARWIN_SDK=$SDK_DIR"
           swift sdk list
+          ls -la "$SDK_DIR/Developer/Platforms/MacOSX.platform/Developer/SDKs/" || true
+          ls -la "$SDK_DIR/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/" || true
+          if [ ! -d "$SDK_DIR/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.5.sdk" ]; then
+            for d in "$SDK_DIR/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX"*.sdk; do
+              [ -d "$d" ] && [ ! -L "$d" ] && REAL_MAC="$d" && break
+            done
+            ln -sfn "$(basename "$REAL_MAC")" "$SDK_DIR/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.5.sdk"
+          fi
+          if [ ! -d "$SDK_DIR/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.5.sdk" ]; then
+            for d in "$SDK_DIR/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS"*.sdk; do
+              [ -d "$d" ] && [ ! -L "$d" ] && REAL_IOS="$d" && break
+            done
+            ln -sfn "$(basename "$REAL_IOS")" "$SDK_DIR/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.5.sdk"
+          fi
 
           echo 'int main(void){return 0;}' > /tmp/t.c
           clang --target=aarch64-apple-darwin -isysroot "$SDK_DIR/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.5.sdk" -fuse-ld=lld /tmp/t.c -o /tmp/t
