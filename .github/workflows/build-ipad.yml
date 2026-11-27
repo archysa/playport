@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Manual workflow for building an unsigned release IPA in a personal fork.
-# Automatically prepares the Darwin SDK from GitHub's macOS runner (no PC needed),
-# or downloads it from secrets.DARWIN_SDK_URL if provided.
+# Automatically prepares Xcode.app SDK slices from GitHub's macOS runner (no PC needed),
+# then builds darwin.artifactbundle via xtool sdk install --slim on Linux.
 name: Build iPad IPA
 
 on:
@@ -23,29 +23,41 @@ jobs:
           HAS_URL: ${{ secrets.DARWIN_SDK_URL != '' }}
         run: echo "from-secret=$HAS_URL" >> "$GITHUB_OUTPUT"
 
-      - name: Package Darwin SDK from preinstalled Xcode
+      - name: Package Xcode SDK slices for xtool sdk install
         if: steps.check.outputs.from-secret != 'true'
         run: |
           set -euo pipefail
           DEV_DIR=$(ls -d /Applications/Xcode*.app/Contents/Developer | sort -V | tail -n1)
           echo "Using Xcode developer dir: $DEV_DIR"
-          OUT=/tmp/darwin-sdk/Developer
-          mkdir -p "$OUT/Platforms/iPhoneOS.platform/Developer/SDKs"
-          mkdir -p "$OUT/Platforms/MacOSX.platform/Developer/SDKs"
-          mkdir -p "$OUT/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+          OUT=/tmp/Xcode.app/Contents/Developer
+          mkdir -p "$OUT/Toolchains/XcodeDefault.xctoolchain/usr/lib" "$OUT/Platforms"
 
-          IOS_SDK=$(realpath "$(ls -d "$DEV_DIR/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS"*.sdk | sort -V | tail -n1)")
-          MAC_SDK=$(realpath "$(ls -d "$DEV_DIR/Platforms/MacOSX.platform/Developer/SDKs/MacOSX"*.sdk | sort -V | tail -n1)")
-          echo "iOS SDK: $IOS_SDK"
-          echo "macOS SDK: $MAC_SDK"
+          for d in swift swift_static clang; do
+            cp -a "$DEV_DIR/Toolchains/XcodeDefault.xctoolchain/usr/lib/$d" \
+              "$OUT/Toolchains/XcodeDefault.xctoolchain/usr/lib/"
+          done
+          rm -rf "$OUT/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/prebuilt-modules"
 
-          cp -a "$IOS_SDK" "$OUT/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.5.sdk"
-          cp -a "$MAC_SDK" "$OUT/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.5.sdk"
-          cp -a "$DEV_DIR/Toolchains/XcodeDefault.xctoolchain/usr/lib/clang" "$OUT/Toolchains/XcodeDefault.xctoolchain/usr/lib/clang"
+          for p in iPhoneOS MacOSX iPhoneSimulator; do
+            mkdir -p "$OUT/Platforms/${p}.platform/Developer/Library"
+            mkdir -p "$OUT/Platforms/${p}.platform/Developer/usr"
+            cp -a "$DEV_DIR/Platforms/${p}.platform/Info.plist" "$OUT/Platforms/${p}.platform/"
+            cp -a "$DEV_DIR/Platforms/${p}.platform/Developer/SDKs" "$OUT/Platforms/${p}.platform/Developer/"
+            for sub in Frameworks PrivateFrameworks; do
+              if [ -e "$DEV_DIR/Platforms/${p}.platform/Developer/Library/$sub" ]; then
+                cp -a "$DEV_DIR/Platforms/${p}.platform/Developer/Library/$sub" \
+                  "$OUT/Platforms/${p}.platform/Developer/Library/"
+              fi
+            done
+            if [ -e "$DEV_DIR/Platforms/${p}.platform/Developer/usr/lib" ]; then
+              cp -a "$DEV_DIR/Platforms/${p}.platform/Developer/usr/lib" \
+                "$OUT/Platforms/${p}.platform/Developer/usr/"
+            fi
+          done
 
-          tar -C /tmp/darwin-sdk -czf /tmp/darwin-sdk.tar.gz Developer
+          tar -C /tmp -czf /tmp/darwin-sdk.tar.gz Xcode.app
 
-      - name: Upload temporary Darwin SDK artifact
+      - name: Upload temporary Xcode SDK artifact
         if: steps.check.outputs.from-secret != 'true'
         uses: actions/upload-artifact@v4
         with:
@@ -98,9 +110,9 @@ jobs:
         with:
           swift-version: "6.2"
 
-      - name: Cache libimobiledevice (1.4+ for xtool)
+      - name: Restore libimobiledevice (1.4+ for xtool)
         id: cache-imobile
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: /opt/libimobiledevice
           key: libimobiledevice-master-v1
@@ -125,9 +137,16 @@ jobs:
           done
           rm -rf /tmp/imobile
 
-      - name: Cache SPIRV-LLVM-Translator (for Mesa KosmicKrisp)
+      - name: Save libimobiledevice cache
+        if: always() && steps.cache-imobile.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /opt/libimobiledevice
+          key: libimobiledevice-master-v1
+
+      - name: Restore SPIRV-LLVM-Translator (for Mesa KosmicKrisp)
         id: cache-spirv
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: /opt/llvmspirv
           key: spirv-llvm-translator-22-v1
@@ -149,9 +168,16 @@ jobs:
           ninja -C /tmp/spirv-build -j"$(nproc)" install
           rm -rf /tmp/spirv-headers /tmp/spirv-translator /tmp/spirv-build
 
-      - name: Cache llvm-mingw (with arm64ec CRT)
+      - name: Save SPIRV-LLVM-Translator cache
+        if: always() && steps.cache-spirv.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /opt/llvmspirv
+          key: spirv-llvm-translator-22-v1
+
+      - name: Restore llvm-mingw (with arm64ec CRT)
         id: cache-mingw
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: /tmp/llvm-mingw
           key: llvm-mingw-20260922-ucrt-arm64ec-v1
@@ -185,6 +211,13 @@ jobs:
             cp -f "$BUILTIN" "$CRT_LIB/$f"
           done
 
+      - name: Save llvm-mingw cache
+        if: always() && steps.cache-mingw.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/llvm-mingw
+          key: llvm-mingw-20260922-ucrt-arm64ec-v1
+
       - name: Restore .work/inputs and .work/cache
         id: cache-work
         uses: actions/cache/restore@v4
@@ -203,11 +236,10 @@ jobs:
           name: darwin-sdk-bundle
           path: /tmp/darwin-sdk-archive
 
-      - name: Extract Darwin SDK from artifact
+      - name: Extract Xcode SDK slices from artifact
         if: ${{ needs.prepare-sdk.outputs.from-secret != 'true' }}
         run: |
-          mkdir -p /tmp/darwin-sdk
-          tar -xzf /tmp/darwin-sdk-archive/darwin-sdk.tar.gz -C /tmp/darwin-sdk
+          tar -xzf /tmp/darwin-sdk-archive/darwin-sdk.tar.gz -C /tmp
           rm -rf /tmp/darwin-sdk-archive
 
       - name: Download Darwin SDK from secret URL
@@ -233,8 +265,6 @@ jobs:
           LIBRARY_PATH: /opt/libimobiledevice/lib:/opt/llvmspirv/lib
         run: |
           set -euo pipefail
-          SDK_DIR=$(find /tmp/darwin-sdk -maxdepth 2 -name "Developer" -exec dirname {} \; | head -n1)
-          echo "Using DARWIN_SDK=$SDK_DIR"
           # Put our LLVM 22 clang + lld-21 ld64.lld ahead of setup-swift's bundled clang/lld on PATH.
           mkdir -p /tmp/llvm-bin
           for bin in /usr/bin/clang*-22 /usr/bin/lld*-22 /usr/bin/llvm-*-22; do
@@ -245,19 +275,32 @@ jobs:
           ln -sf /usr/lib/llvm-21/bin/ld64.lld /tmp/llvm-bin/ld64.lld
           export PATH="/tmp/llvm-bin:$PATH"
           which clang ld64.lld swift
+
+          # Build/use xtool and install the Darwin Swift SDK bundle (~/.swiftpm/swift-sdks/darwin.artifactbundle).
+          XTOOL=".work/inputs/xtool-src/.build/release/xtool"
+          if [ ! -x "$XTOOL" ]; then
+            bash build/toolchain/xtool.sh
+          fi
+          if [ -d /tmp/Xcode.app ]; then
+            "$XTOOL" sdk install /tmp/Xcode.app --slim
+            rm -rf /tmp/Xcode.app
+            SDK_DIR="$HOME/.swiftpm/swift-sdks/darwin.artifactbundle"
+          else
+            SDK_DIR=$(find /tmp/darwin-sdk -maxdepth 2 -name "Developer" -exec dirname {} \; | head -n1)
+          fi
+          echo "Using DARWIN_SDK=$SDK_DIR"
+          swift sdk list
+
           echo 'int main(void){return 0;}' > /tmp/t.c
           clang --target=aarch64-apple-darwin -isysroot "$SDK_DIR/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.5.sdk" -fuse-ld=lld /tmp/t.c -o /tmp/t
           rm -f /tmp/t.c /tmp/t
+
           ./pp setup --llvm-mingw /tmp/llvm-mingw --darwin-sdk "$SDK_DIR" || true
           JOBS=$(nproc) ./pp build --variant release --unsigned
 
       - name: Dump stage logs on failure
         if: failure()
         run: |
-          if [ -f .work/run/unix/wine/build-macos/config.log ]; then
-            echo "=== build-macos/config.log (compiler check) ==="
-            grep -A 30 "checking whether the C compiler works" .work/run/unix/wine/build-macos/config.log || true
-          fi
           for f in .work/run/logs/*.log; do
             [ -f "$f" ] || continue
             echo "=== $f (last 60 lines) ==="
