@@ -242,7 +242,9 @@ jobs:
         id: cache-sdk
         uses: actions/cache/restore@v4
         with:
-          path: ~/.swiftpm/swift-sdks
+          path: |
+            ~/.config/swiftpm/swift-sdks
+            ~/.swiftpm/swift-sdks
           key: darwin-artifactbundle-26.5-v1
 
       - name: Download Darwin SDK from artifact
@@ -294,17 +296,19 @@ jobs:
           export PATH="/tmp/llvm-bin:$PATH"
           which clang ld64.lld swift
 
-          # Build/use xtool and install the Darwin Swift SDK bundle (~/.swiftpm/swift-sdks/darwin.artifactbundle).
+          # Build/use xtool and install the Darwin Swift SDK bundle (in $XDG_CONFIG_HOME/swiftpm/swift-sdks or ~/.swiftpm/swift-sdks).
           XTOOL=".work/inputs/xtool-src/.build/release/xtool"
           if [ ! -x "$XTOOL" ]; then
             bash build/toolchain/xtool.sh
           fi
-          if [ -d "$HOME/.swiftpm/swift-sdks/darwin.artifactbundle" ]; then
-            SDK_DIR=$(find "$HOME/.swiftpm/swift-sdks/darwin.artifactbundle" -maxdepth 3 -name "Developer" -exec dirname {} \; | head -n1)
-          elif [ -d /tmp/Xcode.app ]; then
+          SDK_BUNDLE=$(find "${XDG_CONFIG_HOME:-$HOME/.config}/swiftpm/swift-sdks" "$HOME/.swiftpm/swift-sdks" -maxdepth 2 -name "darwin.artifactbundle" 2>/dev/null | head -n1 || true)
+          if [ -z "$SDK_BUNDLE" ] && [ -d /tmp/Xcode.app ]; then
             "$XTOOL" sdk install /tmp/Xcode.app --slim
             rm -rf /tmp/Xcode.app
-            SDK_DIR=$(find "$HOME/.swiftpm/swift-sdks/darwin.artifactbundle" -maxdepth 3 -name "Developer" -exec dirname {} \; | head -n1)
+            SDK_BUNDLE=$(find "${XDG_CONFIG_HOME:-$HOME/.config}/swiftpm/swift-sdks" "$HOME/.swiftpm/swift-sdks" -maxdepth 2 -name "darwin.artifactbundle" 2>/dev/null | head -n1 || true)
+          fi
+          if [ -n "$SDK_BUNDLE" ]; then
+            SDK_DIR=$(find "$SDK_BUNDLE" -maxdepth 3 -name "Developer" -exec dirname {} \; | head -n1)
           else
             SDK_DIR=$(find /tmp/darwin-sdk -maxdepth 2 -name "Developer" -exec dirname {} \; | head -n1)
           fi
@@ -345,7 +349,9 @@ jobs:
         if: always() && steps.cache-sdk.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: ~/.swiftpm/swift-sdks
+          path: |
+            ~/.config/swiftpm/swift-sdks
+            ~/.swiftpm/swift-sdks
           key: darwin-artifactbundle-26.5-v1
 
       - name: Save .work/inputs and .work/cache
