@@ -1,17 +1,24 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Manual workflow for building an unsigned release IPA in a personal fork.
-# Automatically prepares Xcode.app SDK slices from GitHub's macOS runner (no PC needed),
-# then builds darwin.artifactbundle via xtool sdk install --slim on Linux.
+# Automatically prepares Xcode.app SDK slices from GitHub's macOS runner (or reuses
+# a prior run's darwin-sdk-bundle artifact via sdk_run_id / cached darwin.artifactbundle).
 name: Build iPad IPA
 
 on:
   workflow_dispatch:
+    inputs:
+      sdk_run_id:
+        description: "Optional prior run ID containing darwin-sdk-bundle (skips macOS runner)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   prepare-sdk:
+    if: inputs.sdk_run_id == ''
     runs-on: macos-latest
     timeout-minutes: 30
     outputs:
@@ -68,6 +75,7 @@ jobs:
 
   build-ipa:
     needs: prepare-sdk
+    if: always() && (needs.prepare-sdk.result == 'success' || needs.prepare-sdk.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
@@ -230,21 +238,30 @@ jobs:
           restore-keys: |
             playport-inputs-cache-
 
+      - name: Restore Darwin Swift SDK bundle
+        id: cache-sdk
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.swiftpm/swift-sdks
+          key: darwin-artifactbundle-26.5-v1
+
       - name: Download Darwin SDK from artifact
-        if: ${{ needs.prepare-sdk.outputs.from-secret != 'true' }}
+        if: steps.cache-sdk.outputs.cache-hit != 'true' && needs.prepare-sdk.outputs.from-secret != 'true'
         uses: actions/download-artifact@v4
         with:
           name: darwin-sdk-bundle
           path: /tmp/darwin-sdk-archive
+          run-id: ${{ inputs.sdk_run_id || github.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Extract Xcode SDK slices from artifact
-        if: ${{ needs.prepare-sdk.outputs.from-secret != 'true' }}
+        if: steps.cache-sdk.outputs.cache-hit != 'true' && needs.prepare-sdk.outputs.from-secret != 'true'
         run: |
           tar -xzf /tmp/darwin-sdk-archive/darwin-sdk.tar.gz -C /tmp
           rm -rf /tmp/darwin-sdk-archive
 
       - name: Download Darwin SDK from secret URL
-        if: ${{ needs.prepare-sdk.outputs.from-secret == 'true' }}
+        if: steps.cache-sdk.outputs.cache-hit != 'true' && needs.prepare-sdk.outputs.from-secret == 'true'
         env:
           DARWIN_SDK_URL: ${{ secrets.DARWIN_SDK_URL }}
         run: |
@@ -282,7 +299,9 @@ jobs:
           if [ ! -x "$XTOOL" ]; then
             bash build/toolchain/xtool.sh
           fi
-          if [ -d /tmp/Xcode.app ]; then
+          if [ -d "$HOME/.swiftpm/swift-sdks/darwin.artifactbundle" ]; then
+            SDK_DIR=$(find "$HOME/.swiftpm/swift-sdks/darwin.artifactbundle" -maxdepth 3 -name "Developer" -exec dirname {} \; | head -n1)
+          elif [ -d /tmp/Xcode.app ]; then
             "$XTOOL" sdk install /tmp/Xcode.app --slim
             rm -rf /tmp/Xcode.app
             SDK_DIR=$(find "$HOME/.swiftpm/swift-sdks/darwin.artifactbundle" -maxdepth 3 -name "Developer" -exec dirname {} \; | head -n1)
@@ -321,6 +340,13 @@ jobs:
             echo "=== $f (last 60 lines) ==="
             tail -n 60 "$f" || true
           done
+
+      - name: Save Darwin Swift SDK cache
+        if: always() && steps.cache-sdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.swiftpm/swift-sdks
+          key: darwin-artifactbundle-26.5-v1
 
       - name: Save .work/inputs and .work/cache
         if: always() && steps.cache-work.outputs.cache-hit != 'true'
