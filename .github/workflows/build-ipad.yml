@@ -333,6 +333,10 @@ jobs:
           clang --target=aarch64-apple-darwin -isysroot "$SDK_DIR/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.5.sdk" -fuse-ld=lld /tmp/t.c -o /tmp/t
           rm -f /tmp/t.c /tmp/t
 
+          # Sanity-check app/Package.swift manifest type-checking immediately before the ~90m build.
+          SWIFT_MANIFEST_API="$(dirname "$(dirname "$(which swift)")")/lib/swift/pm/ManifestAPI"
+          PLAYPORT_VARIANT=release swiftc -typecheck -I "$SWIFT_MANIFEST_API" -swift-version 6 -package-description-version 6.0.0 app/Package.swift
+
           ./pp setup --llvm-mingw /tmp/llvm-mingw --darwin-sdk "$SDK_DIR" || true
           JOBS=$(nproc) ./pp build --variant release --unsigned
 
