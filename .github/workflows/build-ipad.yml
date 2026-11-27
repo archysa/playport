@@ -90,7 +90,8 @@ jobs:
             python3 python3-pip python3-pefile python3-mako python3-yaml xxd openssl patch git rsync p7zip-full \
             curl xz-utils unzip libc6-dev lsb-release wget software-properties-common gnupg \
             autoconf automake libtool pkg-config liblzma-dev zlib1g-dev libssl-dev libsqlite3-dev \
-            libcurl4-openssl-dev glslang-tools spirv-tools libdrm-dev libexpat1-dev
+            libcurl4-openssl-dev glslang-tools spirv-tools libdrm-dev libexpat1-dev \
+            libxml2-dev libedit2 libpython3-dev binutils
           sudo pip3 install --break-system-packages "meson>=1.4.0"
           meson --version
           wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh
@@ -114,10 +115,34 @@ jobs:
           llvm-lipo --version || true
           llvm-install-name-tool --version || true
 
-      - name: Setup Swift
-        uses: swift-actions/setup-swift@v2
+      - name: Restore Swift 6.4.3
+        id: cache-swift
+        uses: actions/cache/restore@v4
         with:
-          swift-version: "6.4.3"
+          path: /opt/swift
+          key: swift-6.4.3-ubuntu2404-v1
+
+      - name: Install Swift 6.4.3
+        if: steps.cache-swift.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /opt/swift
+          sudo chown "$(id -u):$(id -g)" /opt/swift
+          curl -fSL "https://download.swift.org/swift-6.4.3-release/ubuntu2404/swift-6.4.3-RELEASE/swift-6.4.3-RELEASE-ubuntu24.04.tar.gz" -o /tmp/swift.tar.gz
+          tar -xzf /tmp/swift.tar.gz --strip-components=1 -C /opt/swift
+          rm -f /tmp/swift.tar.gz
+
+      - name: Save Swift 6.4.3 cache
+        if: always() && steps.cache-swift.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /opt/swift
+          key: swift-6.4.3-ubuntu2404-v1
+
+      - name: Add Swift 6.4.3 to PATH
+        run: |
+          echo "/opt/swift/usr/bin" >> "$GITHUB_PATH"
+          /opt/swift/usr/bin/swift --version
 
       - name: Restore libimobiledevice (1.4+ for xtool)
         id: cache-imobile
