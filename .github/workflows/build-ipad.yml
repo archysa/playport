@@ -117,7 +117,7 @@ jobs:
       - name: Setup Swift
         uses: swift-actions/setup-swift@v2
         with:
-          swift-version: "6.2"
+          swift-version: "6.4.3"
 
       - name: Restore libimobiledevice (1.4+ for xtool)
         id: cache-imobile
@@ -298,7 +298,8 @@ jobs:
 
           # Build/use xtool and install the Darwin Swift SDK bundle (in $XDG_CONFIG_HOME/swiftpm/swift-sdks or ~/.swiftpm/swift-sdks).
           XTOOL=".work/inputs/xtool-src/.build/release/xtool"
-          if [ ! -x "$XTOOL" ]; then
+          if [ ! -x "$XTOOL" ] || ! "$XTOOL" --version >/dev/null 2>&1; then
+            rm -rf .work/inputs/xtool-src/.build
             bash build/toolchain/xtool.sh
           fi
           SDK_BUNDLE=$(find "${XDG_CONFIG_HOME:-$HOME/.config}/swiftpm/swift-sdks" "$HOME/.swiftpm/swift-sdks" -maxdepth 2 -name "darwin.artifactbundle" 2>/dev/null | head -n1 || true)
@@ -309,6 +310,9 @@ jobs:
           fi
           if [ -n "$SDK_BUNDLE" ]; then
             SDK_DIR=$(find "$SDK_BUNDLE" -maxdepth 3 -name "Developer" -exec dirname {} \; | head -n1)
+            ls -la "$SDK_BUNDLE/darwin-sdk/toolset/bin/ld64.lld" "$SDK_BUNDLE/darwin-sdk/toolset-swb.json" || \
+              ls -la "$SDK_DIR/toolset/bin/ld64.lld" "$SDK_DIR/toolset-swb.json" || \
+              find "$SDK_BUNDLE" -maxdepth 4 -name "ld64.lld"
           else
             SDK_DIR=$(find /tmp/darwin-sdk -maxdepth 2 -name "Developer" -exec dirname {} \; | head -n1)
           fi
